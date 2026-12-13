@@ -1403,6 +1403,8 @@ async function changeLoginPageLangIfNeeded(localPage: Page) {
     console.log('Clicked on English language item')
 }
 
+// Throws only when the avatar button is missing: callers treat that as "not signed in".
+// The language check itself is best effort and never throws.
 async function changeHomePageLangIfNeeded(localPage: Page) {
     await localPage.goto(homePageURL)
     console.log('Navigated to home page')
@@ -1417,94 +1419,55 @@ async function changeHomePageLangIfNeeded(localPage: Page) {
         throw new Error('Avatar/Profile picture button not found: ' + e.message)
     }
 
-    await localPage.click(avatarButtonSelector)
-    console.log('Clicked avatar button')
-    await sleep(2000)
-
-    const langMenuItemSelector =
-        '#sections > yt-multi-page-menu-section-renderer:nth-child(3) #items ytd-compact-link-renderer:nth-child(3) #subtitle'
-
     try {
-        //await sleep(1000000)
-        await page.screenshot({ path: 'before-click.png' })
-        await localPage.waitForSelector(langMenuItemSelector, { timeout: 30000 })
-        console.log('Language menu item found')
+        await switchHomePageLangToEnglishIfNeeded(localPage, avatarButtonSelector)
     } catch (e: any) {
-        await page.screenshot({ path: 'before-click.png' })
-        console.log("Language menu item selector/button('>') not found:", e.message)
-        throw new Error('Language menu item selector/button(">") not found: ' + e.message)
+        console.log('Language check skipped:', e?.message || e)
     }
 
-    const selectedLangInfo = await localPage.evaluate((selector) => {
-        const el = document.querySelector(selector)
-        if (!el) return { error: 'Element not found' }
+    await localPage.goto(uploadURL)
+}
 
-        console.log('ok and ?', el)
-        return {
-            el: el,
-            textContent: el.textContent,
-            innerText: el.innerText,
-            innerHTML: el.innerHTML,
-            outerHTML: el.outerHTML,
-            attributes: Array.from(el.attributes)
-                .map((attr) => `${attr.name}="${attr.value}"`)
-                .join(', ')
+async function switchHomePageLangToEnglishIfNeeded(localPage: Page, avatarButtonSelector: string) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+            await localPage.goto(homePageURL)
+            await localPage.waitForSelector(avatarButtonSelector, { timeout: 30000 })
         }
-    }, langMenuItemSelector)
 
-    console.log('Selected language info:', JSON.stringify(selectedLangInfo, null, 2))
+        // Return strings only: YouTube's elements hold circular properties, and returning a
+        // DOM node from evaluate() makes puppeteer resolve to undefined.
+        const uiLang = await localPage.evaluate(() =>
+            String((window as any).ytcfg?.get?.('HL') || document.documentElement.lang || '')
+        )
+        console.log('YouTube UI language:', uiLang || '(unknown)')
+        if (/^en\b/i.test(uiLang)) return
 
-    let selectedLang = selectedLangInfo.textContent || selectedLangInfo.innerText
+        await localPage.click(avatarButtonSelector)
+        await sleep(2000)
 
-    console.log('Selected language:', selectedLang)
+        const langMenuItemSelector =
+            '#sections > yt-multi-page-menu-section-renderer:nth-child(3) #items ytd-compact-link-renderer:nth-child(3) #subtitle'
+        await localPage.waitForSelector(langMenuItemSelector, { timeout: 30000 })
+        const selectedLang = await localPage.$eval(langMenuItemSelector, (el) => String(el.textContent || '').trim())
+        console.log('Selected language:', selectedLang || '(empty)')
+        if (selectedLang.includes('English')) return
+        if (attempt > 0) throw new Error('UI language is still not English after switching')
 
-    if (!selectedLang) {
-        console.log('Failed to find selected language: Empty text')
-        throw new Error('Failed to find selected language : Empty text')
-    }
+        console.log('Changing language to English')
+        await localPage.click(langMenuItemSelector)
+        await sleep(2000)
 
-    if (selectedLang.includes('English')) {
-        console.log('Language is already set to English')
-        await localPage.goto(uploadURL)
-        return
-    }
-
-    console.log('Changing language to English')
-    await sleep(300000)
-    console.log('ok')
-    await localPage.click(langMenuItemSelector)
-    await sleep(300000)
-
-    // This selector might still need to be XPath if there's no unique identifier for the English (UK) option
-    const englishItemSelector = "xpath/.//*[normalize-space(text())='English (UK)']"
-
-    try {
+        const englishItemSelector = "xpath/.//*[normalize-space(text())='English (UK)']"
         await localPage.waitForSelector(englishItemSelector, { timeout: 30000 })
-        console.log('English (UK) item found')
-    } catch (e: any) {
-        console.log('English(UK) item selector not found:', e.message)
-        throw new Error('English(UK) item selector not found: ' + e.message)
+        await localPage.evaluate((xpath) => {
+            const element = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null)
+                .singleNodeValue as HTMLElement | null
+            element?.click()
+        }, englishItemSelector.replace('xpath/.', ''))
+        console.log('Clicked on English (UK) item')
+        await sleep(5000)
     }
-
-    if (englishItemSelector.startsWith('xpath/.')) {
-        await localPage.evaluate((selector) => {
-            const element = document.evaluate(
-                selector.replace('xpath/.', ''),
-                document,
-                null,
-                XPathResult.FIRST_ORDERED_NODE_TYPE,
-                null
-            ).singleNodeValue as HTMLElement
-            if (element) element.click()
-        }, englishItemSelector)
-    } else {
-        await localPage.click(englishItemSelector)
-    }
-
-    console.log('Clicked on English (UK) item')
-    await sleep(5000)
-
-    await changeHomePageLangIfNeeded(localPage)
 }
 
 async function launchBrowser(puppeteerLaunch?: PuppeteerNodeLaunchOptions, loadCookies: boolean = true) {
