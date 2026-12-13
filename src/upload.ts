@@ -10,6 +10,7 @@ import {
     GameData
 } from './types'
 import { connect, PageWithCursor } from 'puppeteer-real-browser'
+import { createLinkReporter, LinkReporter, shortVideoBaseLink, uploadLinkSelector, videoBaseLink } from './uploadLink'
 import { PuppeteerNodeLaunchOptions, Browser, Page } from 'puppeteer'
 import fs from 'fs-extra'
 import path from 'path'
@@ -93,9 +94,15 @@ export const upload = async (
         lastSelectedChannel = ''
 
         for (const video of videos) {
+            const { onLink } = video
+            const linkReporter = createLinkReporter(
+                typeof onLink === 'function' ? (url) => onLink(url, video) : undefined,
+                (message) => messageTransport.log(message),
+                (message) => messageTransport.warn(message)
+            )
             try {
                 messageTransport.log(`Uploading video ${video.title} [${video.path}]`)
-                const link = await uploadVideo(video, messageTransport)
+                const link = await uploadVideo(video, messageTransport, linkReporter)
                 messageTransport.log(`Video ${video.title} [${video.path}] successfully uploaded`)
 
                 const { onSuccess } = video
@@ -113,6 +120,8 @@ export const upload = async (
             } catch (err) {
                 messageTransport.error(`Error uploading video ${video.title} [${video.path}]: ${err}`)
                 throw err
+            } finally {
+                linkReporter.stop()
             }
         }
 
@@ -128,7 +137,7 @@ export const upload = async (
 }
 
 // `videoJSON = {}`, avoid `videoJSON = undefined` throw error.
-async function uploadVideo(videoJSON: Video, messageTransport: MessageTransport) {
+async function uploadVideo(videoJSON: Video, messageTransport: MessageTransport, linkReporter: LinkReporter) {
     const pathToFile = videoJSON.path
     if (!pathToFile) {
         throw new Error("function `upload`'s second param `videos`'s item `video` must include `path` property.")
@@ -206,6 +215,18 @@ async function uploadVideo(videoJSON: Video, messageTransport: MessageTransport)
     ])
     await fileChooser.accept([pathToFile])
     messageTransport.debug(`  >> ${videoJSON.title} - File chooser accepted`)
+
+    // Report the video link (onLink) as soon as the dialog shows it, while the
+    // file is still uploading: if anything fails after this point, the caller
+    // knows which video it was.
+    linkReporter.startPolling({
+        readHrefs: () =>
+            page.evaluate(
+                (selector) => Array.from(document.querySelectorAll(selector), (e) => e.getAttribute('href')),
+                uploadLinkSelector
+            ),
+        isGone: () => page.isClosed() || !browser.isConnected()
+    })
 
     // Setup onProgress
     let progressChecker: any
@@ -562,9 +583,6 @@ async function uploadVideo(videoJSON: Video, messageTransport: MessageTransport)
         "xpath/.//*[normalize-space(text())='Publish']/parent::*[not(@disabled)] | //*[normalize-space(text())='Save']/parent::*[not(@disabled)]"
     await page.waitForSelector(publishXPath)
     // save youtube upload link
-    const videoBaseLink = 'https://youtu.be'
-    const shortVideoBaseLink = 'https://youtube.com/shorts'
-    const uploadLinkSelector = `[href^="${videoBaseLink}"], [href^="${shortVideoBaseLink}"]`
     await page.waitForSelector(uploadLinkSelector)
     const uploadedLinkHandle = await page.$(uploadLinkSelector)
 
@@ -573,6 +591,8 @@ async function uploadVideo(videoJSON: Video, messageTransport: MessageTransport)
         await sleep(500)
         uploadedLink = await page.evaluate((e) => e.getAttribute('href'), uploadedLinkHandle)
     } while (uploadedLink === videoBaseLink || uploadedLink === shortVideoBaseLink)
+    // Before Publish, in case the early poll missed it.
+    linkReporter.report(uploadedLink)
 
     const closeDialogXPath = uploadAsDraft ? saveCloseBtnXPath : publishXPath
 

@@ -9,6 +9,13 @@ export interface Video {
     thumbnail?: string
     publishType?: 'PRIVATE' | 'UNLISTED' | 'PUBLIC'
     onSuccess?: (url: string, video: Video) => void
+    /**
+     * Called with the video's link (https://youtu.be/<id>) as soon as the upload
+     * dialog shows it, before Publish and usually while the file is still
+     * uploading. Once per link; a throw is logged and ignored. Also logs
+     * `YOUTUBE_LINK=<url>`. The link alone does not mean the video was published.
+     */
+    onLink?: (url: string, video: Video) => void
     skipProcessingWait?: boolean
     onProgress?: (arg0: VideoProgress) => void
     channelName?: string
