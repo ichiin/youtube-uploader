@@ -34,6 +34,7 @@ const invalidCharacters = ['<', '>']
 const uploadURL = 'https://www.youtube.com/upload?persist_gl=1&gl=US&persist_hl=1&hl=en'
 const homePageURL = 'https://www.youtube.com/?persist_gl=1&gl=US&persist_hl=1&hl=en'
 const studioURL = 'https://studio.youtube.com/'
+const avatarButtonSelector = 'button#avatar-btn'
 const authenticatedProfileSelectors = [
     'button#avatar-btn',
     '#avatar-btn',
@@ -1403,13 +1404,11 @@ async function changeLoginPageLangIfNeeded(localPage: Page) {
     console.log('Clicked on English language item')
 }
 
-// Throws only when the avatar button is missing: callers treat that as "not signed in".
-// The language check itself is best effort and never throws.
+// Throws when the avatar button is missing (callers read that as "not signed in") or a
+// navigation fails. The language check itself is best effort and never throws.
 async function changeHomePageLangIfNeeded(localPage: Page) {
     await localPage.goto(homePageURL)
     console.log('Navigated to home page')
-
-    const avatarButtonSelector = 'button#avatar-btn'
 
     try {
         await localPage.waitForSelector(avatarButtonSelector, { timeout: 30000 })
@@ -1420,7 +1419,7 @@ async function changeHomePageLangIfNeeded(localPage: Page) {
     }
 
     try {
-        await switchHomePageLangToEnglishIfNeeded(localPage, avatarButtonSelector)
+        await switchHomePageLangToEnglishIfNeeded(localPage)
     } catch (e: any) {
         console.log('Language check skipped:', e?.message || e)
     }
@@ -1428,7 +1427,7 @@ async function changeHomePageLangIfNeeded(localPage: Page) {
     await localPage.goto(uploadURL)
 }
 
-async function switchHomePageLangToEnglishIfNeeded(localPage: Page, avatarButtonSelector: string) {
+async function switchHomePageLangToEnglishIfNeeded(localPage: Page) {
     for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) {
             await localPage.goto(homePageURL)
@@ -1458,13 +1457,10 @@ async function switchHomePageLangToEnglishIfNeeded(localPage: Page, avatarButton
         await localPage.click(langMenuItemSelector)
         await sleep(2000)
 
-        const englishItemSelector = "xpath/.//*[normalize-space(text())='English (UK)']"
-        await localPage.waitForSelector(englishItemSelector, { timeout: 30000 })
-        await localPage.evaluate((xpath) => {
-            const element = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null)
-                .singleNodeValue as HTMLElement | null
-            element?.click()
-        }, englishItemSelector.replace('xpath/.', ''))
+        const englishItem = await localPage.waitForSelector("xpath/.//*[normalize-space(text())='English (UK)']", {
+            timeout: 30000
+        })
+        await englishItem?.evaluate((el) => (el as HTMLElement).click())
         console.log('Clicked on English (UK) item')
         await sleep(5000)
     }
