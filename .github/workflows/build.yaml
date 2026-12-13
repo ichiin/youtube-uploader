@@ -17,3 +17,5 @@ jobs:
       - run: npm ci
       - name: Build
         run: npm run build
+      - name: Test
+        run: node --test tests/*.test.js
